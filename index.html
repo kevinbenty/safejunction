@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SafeJunction: near-miss detection at road junctions</title>
+<meta name="description" content="Edge-AI box that detects traffic near-misses on the device and sends only 24-byte anonymous events. WFEO Hackathon 2027 entry.">
+<style>
+  :root { --bg:#0f1720; --card:#17212c; --ink:#e8eef4; --mute:#8fa1b3; --line:#263445; --amber:#f5b301; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.55 system-ui, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:960px; margin:0 auto; padding:56px 24px; }
+  h1 { font-size:44px; margin:0 0 8px; letter-spacing:-.01em; }
+  .tag { color:var(--amber); font-weight:600; margin-bottom:20px; }
+  p.lead { font-size:19px; color:#cfd9e3; max-width:720px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:16px; margin:36px 0; }
+  a.card { display:block; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px; color:inherit; text-decoration:none; }
+  a.card:hover { border-color:var(--amber); }
+  a.card b { display:block; font-size:18px; margin-bottom:6px; }
+  a.card span { color:var(--mute); font-size:14px; }
+  ul { color:#cfd9e3; padding-left:20px; }
+  li { margin:6px 0; }
+  footer { color:var(--mute); font-size:13px; border-top:1px solid var(--line); padding-top:18px; margin-top:40px; }
+  a { color:var(--amber); }
+</style>
+</head>
+<body>
+<main>
+  <h1>SafeJunction</h1>
+  <div class="tag">WFEO Hackathon 2027 · Challenge 3: Smart, Digital and Data-Driven Transport</div>
+  <p class="lead">A low-cost camera box finds traffic near-misses at a junction on the device itself and sends each one as a
+    24-byte anonymous record. No video leaves the box. A city dashboard ranks junctions by risk and tests whether a fix worked,
+    before anyone gets hurt.</p>
+
+  <div class="grid">
+    <a class="card" href="prototype/"><b>▶ Live prototype</b><span>The on-device analytics running on a simulated junction: tracking, TTC lines, conflict heatmap, and an A/B test of a 20 km/h zone.</span></a>
+    <a class="card" href="dashboard/"><b>▦ City dashboard demo</b><span>Three synthetic junctions over 28 days: risk ranking, heatmaps, conflict pairs and a before/after test against control junctions.</span></a>
+    <a class="card" href="SafeJunction_written_submission.pdf"><b>📄 Written submission</b><span>Technical design, feasibility, costs, maintenance, rollout and responsible design (5 pages).</span></a>
+    <a class="card" href="https://github.com/kevinbenty/safejunction"><b>⌨ Source code</b><span>Edge app, calibration tool, server, dashboard, Docker deployment and validation plan.</span></a>
+  </div>
+
+  <h2>How it works</h2>
+  <ul>
+    <li>Raspberry Pi 5 with a Hailo-8L accelerator runs YOLO, tracks every road user in metres and measures time-to-collision (TTC) and post-encroachment time (PET).</li>
+    <li>Each near-miss becomes a 24-byte record: who, how close, how fast, where. About 24 kB a day per junction over 4G.</li>
+    <li>The server ranks junctions by severe conflicts per 1 000 road users and tests interventions with confidence intervals.</li>
+    <li>Pilot plan: 50 junctions in Kochi, India, about US$28 000 in the first year.</li>
+  </ul>
+
+  <footer>
+    Team SafeJunction, Chalmers University of Technology: Kevin Benty (lead), Harrison Seby, Gokul Sureshkumar.<br>
+    All demo numbers on this site come from simulation and synthetic data. They show the software working, not the safety of any real junction.
+  </footer>
+</main>
+</body>
+</html>

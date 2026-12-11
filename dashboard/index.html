@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SafeJunction dashboard</title>
+<style>
+  :root { --bg:#0f1720; --card:#17212c; --ink:#e8eef4; --mute:#8fa1b3; --line:#263445; --amber:#f5b301; --red:#ef4444; --green:#22c55e; }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; font:14px/1.45 system-ui, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; gap:16px; align-items:center; padding:14px 22px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0 12px 0 0; }
+  label { color:var(--mute); font-size:12px; display:flex; flex-direction:column; gap:2px; }
+  input, select, button { background:#0b1218; color:var(--ink); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font:inherit; }
+  button { cursor:pointer; background:#1f2d3b; }
+  button:hover { border-color:var(--amber); }
+  main { display:grid; grid-template-columns: minmax(380px, 1fr) 2fr; gap:16px; padding:16px 22px; }
+  .card { overflow-x:auto; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  .card h2 { font-size:14px; margin:0 0 10px; color:var(--mute); text-transform:uppercase; letter-spacing:.05em; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:6px 6px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--mute); font-weight:500; font-size:12px; }
+  tr.sel td { background:#22303f; }
+  tbody tr { cursor:pointer; }
+  .num { text-align:right; font-variant-numeric:tabular-nums; }
+  .kpis { display:grid; grid-template-columns:repeat(4, 1fr); gap:10px; margin-bottom:12px; }
+  .kpi { background:#0f1820; border:1px solid var(--line); border-radius:8px; padding:10px; }
+  .kpi b { display:block; font-size:22px; }
+  .kpi span { color:var(--mute); font-size:12px; }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-top:16px; }
+  canvas { width:100%; background:#0b1218; border-radius:8px; }
+  .muted { color:var(--mute); }
+  .warn { color:var(--amber); }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; }
+  .flex { display:flex; gap:10px; align-items:end; flex-wrap:wrap; }
+  #err { color:var(--red); }
+  @media (max-width: 1000px) { main, .row { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>SafeJunction</h1>
+  <label>Window (days)<input id="days" type="number" value="30" min="1" style="width:80px"></label>
+  <label>Ending<input id="until" type="date"></label>
+  <button id="reload">Update</button>
+  <label id="tokbox" hidden>API token<input id="token" type="password" style="width:200px"></label>
+  <span id="err"></span>
+</header>
+<main>
+  <section class="card">
+    <h2>Junctions ranked by severe conflicts per 1000 road users</h2>
+    <table id="rank"><thead><tr><th>#</th><th>Junction</th><th class="num">Users</th><th class="num">Conflicts</th><th class="num">Severe /1000</th><th class="num">95% CI</th></tr></thead><tbody></tbody></table>
+    <p class="muted" style="font-size:12px">Junctions with too few road users in the window are greyed out and ranked last.</p>
+    <h2 style="margin-top:20px">Boxes</h2>
+    <table id="devs"><thead><tr><th>Device</th><th>Junction</th><th>Last seen</th><th class="num">Queue</th><th class="num">Lost</th><th class="num">°C</th></tr></thead><tbody></tbody></table>
+  </section>
+  <section>
+    <div class="card">
+      <h2 id="jtitle">Select a junction</h2>
+      <div class="kpis">
+        <div class="kpi"><b id="k_users">–</b><span>road users</span></div>
+        <div class="kpi"><b id="k_conf">–</b><span>conflicts / 1000 users</span></div>
+        <div class="kpi"><b id="k_sev">–</b><span>severe / 1000 users</span></div>
+        <div class="kpi"><b id="k_vru">–</b><span>involving a pedestrian or two-wheeler</span></div>
+      </div>
+      <div class="row" style="margin-top:0">
+        <div>
+          <div class="flex" style="margin-bottom:6px"><span class="muted">Where conflicts happen (metres from junction centre)</span>
+            <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="sevonly"> severe only</label></div>
+          <canvas id="heat" width="600" height="600"></canvas>
+        </div>
+        <div>
+          <span class="muted">Conflicts by pair of road users</span>
+          <table id="pairs"><thead><tr><th>Pair</th><th class="num">Conflicts</th></tr></thead><tbody></tbody></table>
+          <p class="muted" id="kinds"></p>
+        </div>
+      </div>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <h2>Per day</h2>
+      <canvas id="daily" width="1200" height="260"></canvas>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <h2>Did the fix work? Before / after</h2>
+      <div class="flex">
+        <label>Change made on<input id="split" type="date"></label>
+        <label>Days each side<input id="cdays" type="number" value="28" min="7" style="width:80px"></label>
+        <label>Control junctions (unchanged)<select id="ctrl" multiple size="3" style="min-width:200px"></select></label>
+        <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="csev"> severe only</label>
+        <button id="runcmp">Compare</button>
+      </div>
+      <div id="cmp" style="margin-top:12px"></div>
+    </div>
+  </section>
+</main>
+<script>window.SJ_STATIC = {"split":"2026-01-19","cdays":"14","responses":{"/api/meta":{"first_event":1767580213.7,"last_event":1769913357.8,"events":3596,"classes":{"0":"pedestrian","1":"bicycle","2":"motorcycle","3":"car","4":"auto_rickshaw","5":"bus","6":"truck","15":"unknown"},"now":1797014704.221155},"/api/junctions?days=30&until=1769990399":{"start":1767398399,"end":1769990399,"junctions":[{"id":"DEMO-B","name":"Demo junction B (control)","city":"Demo city","lat":null,"lon":null,"tz_offset_min":330,"users":3580,"conflicts":1231,"severe":666,"vru":801,"rate":{"count":1231,"exposure":3580,"rate":343.85474860335194,"lo":324.9120116460828,"hi":363.6137040730769},"severe_rate":{"count":666,"exposure":3580,"rate":186.0335195530726,"lo":172.17103967984517,"hi":200.7149809667357},"vru_rate":{"count":801,"exposure":3580,"rate":223.7430167597765,"lo":208.5144600974934,"hi":239.7896354002509},"rank":1,"rankable":true},{"id":"DEMO-A","name":"Demo junction A (fix installed day 15)","city":"Demo city","lat":null,"lon":null,"tz_offset_min":330,"users":3526,"conflicts":1203,"severe":630,"vru":751,"rate":{"count":1203,"exposure":3526,"rate":341.1798071469087,"lo":322.17005743714833,"hi":361.0183660863801},"severe_rate":{"count":630,"exposure":3526,"rate":178.67271695972772,"lo":164.99107246413251,"hi":193.18618361259928},"vru_rate":{"count":751,"exposure":3526,"rate":212.98922291548496,"lo":198.02641324431713,"hi":228.78293949331638},"rank":2,"rankable":true},{"id":"DEMO-C","name":"Demo junction C (control)","city":"Demo city","lat":null,"lon":null,"tz_offset_min":330,"users":3556,"conflicts":1162,"severe":582,"vru":750,"rate":{"count":1162,"exposure":3556,"rate":326.7716535433071,"lo":308.2508911023099,"hi":346.114370175693},"severe_rate":{"count":582,"exposure":3556,"rate":163.66704161979754,"lo":150.638348996089,"hi":177.5209744657875},"vru_rate":{"count":750,"exposure":3556,"rate":210.91113610798652,"lo":196.08461998978598,"hi":226.5615558244977},"rank":3,"rankable":true}]},"/api/devices":{"devices":[{"device_id":101,"junction_id":"DEMO-A","note":"synthetic demo","last_seen":1797013664,"last_health":{"device":101,"ts":1769913360,"status":"online","fps":3191.5,"cpu_temp":null,"queue":0,"events":26,"tracks":6},"last_seq":25,"lost_records":0,"bad_records":0,"online":true},{"device_id":102,"junction_id":"DEMO-B","note":"synthetic demo","last_seen":1797013666,"last_health":{"device":102,"ts":1769913360,"status":"online","fps":1744.2,"cpu_temp":null,"queue":0,"events":42,"tracks":8},"last_seq":41,"lost_records":0,"bad_records":0,"online":true},{"device_id":103,"junction_id":"DEMO-C","note":"synthetic demo","last_seen":1797013667,"last_health":{"device":103,"ts":1769913360,"status":"online","fps":1671.3,"cpu_temp":null,"queue":0,"events":53,"tracks":7},"last_seq":52,"lost_records":0,"bad_records":0,"online":true}]},"/api/junctions/DEMO-B?days=30&until=1769990399":{"id":"DEMO-B","name":"Demo junction B (control)","city":"Demo city","lat":null,"lon":null,"tz_offset_min":330,"users":3580,"conflicts":1231,"severe":666,"vru":801,"rate":{"count":1231,"exposure":3580,"rate":343.85474860335194,"lo":324.9120116460828,"hi":363.6137040730769},"severe_rate":{"count":666,"exposure":3580,"rate":186.0335195530726,"lo":172.17103967984517,"hi":200.7149809667357},"vru_rate":{"count":801,"exposure":3580,"rate":223.7430167597765,"lo":208.5144600974934,"hi":239.7896354002509},"by_pair":[{"a":"car","b":"motorcycle","n":217},{"a":"car","b":"pedestrian","n":170},{"a":"car","b":"car","n":167},{"a":"auto_rickshaw","b":"car","n":114},{"a":"auto_rickshaw","b":"motorcycle","n":96},{"a":"motorcycle","b":"pedestrian","n":86},{"a":"motorcycle","b":"motorcycle","n":70},{"a":"bus","b":"car","n":70},{"a":"auto_rickshaw","b":"pedestrian","n":70},{"a":"bus","b":"motorcycle","n":66},{"a":"auto_rickshaw","b":"bus","n":33},{"a":"auto_rickshaw","b":"auto_rickshaw","n":28},{"a":"bus","b":"pedestrian","n":25},{"a":"bus","b":"bus","n":18},{"a":"pedestrian","b":"pedestrian","n":1}],"by_kind":{"ttc":362,"pet":869},"users_by_class":{"auto_rickshaw":544,"bus":151,"car":1075,"motorcycle":966,"pedestrian":844},"devices":[{"device_id":102,"last_seen":1797013666}],"interventions":[],"start":1767398399,"end":1769990399},"/api/junctions/DEMO-B/heatmap?days=30&until=1769990399&severe_only=false":{"cell":2,"cells":[{"x":-1,"y":1,"n":68},{"x":3,"y":-3,"n":36},{"x":-3,"y":-1,"n":25},{"x":1,"y":3,"n":53},{"x":33,"y":1,"n":1},{"x":-3,"y":-3,"n":35},{"x":1,"y":-9,"n":38},{"x":3,"y":1,"n":34},{"x":1,"y":-1,"n":62},{"x":-35,"y":1,"n":1},{"x":-5,"y":-5,"n":3},{"x":-3,"y":3,"n":52},{"x":-1,"y":-1,"n":68},{"x":-3,"y":9,"n":42},{"x":-1,"y":9,"n":40},{"x":-1,"y":-9,"n":44},{"x":-3,"y":1,"n":36},{"x":3,"y":9,"n":28},{"x":3,"y":-9,"n":33},{"x":-1,"y":-35,"n":1},{"x":5,"y":1,"n":8},{"x":1,"y":-5,"n":14},{"x":3,"y":-1,"n":52},{"x":-3,"y":-9,"n":34},{"x":-1,"y":-3,"n":33},{"x":-1,"y":7,"n":8},{"x":5,"y":-1,"n":7},{"x":1,"y":-3,"n":19},{"x":5,"y":-5,"n":2},{"x":1,"y":-7,"n":9},{"x":1,"y":1,"n":84},{"x":19,"y":-1,"n":1},{"x":3,"y":3,"n":25},{"x":-5,"y":1,"n":6},{"x":-1,"y":3,"n":37},{"x":1,"y":9,"n":31},{"x":-3,"y":5,"n":6},{"x":-5,"y":-1,"n":10},{"x":7,"y":1,"n":8},{"x":-7,"y":-1,"n":6},{"x":-1,"y":11,"n":1},{"x":-3,"y":7,"n":8},{"x":-33,"y":-1,"n":1},{"x":1,"y":15,"n":2},{"x":-1,"y":-7,"n":3},{"x":1,"y":5,"n":6},{"x":1,"y":33,"n":2},{"x":-29,"y":1,"n":1},{"x":5,"y":3,"n":4},{"x":-15,"y":1,"n":1},{"x":29,"y":1,"n":2},{"x":31,"y":1,"n":1},{"x":7,"y":-5,"n":1},{"x":-1,"y":-11,"n":2},{"x":1,"y":-35,"n":2},{"x":7,"y":3,"n":3},{"x":-5,"y":5,"n":2},{"x":-3,"y":-17,"n":3},{"x":1,"y":-23,"n":1},{"x":-3,"y":-11,"n":1},{"x":3,"y":19,"n":1},{"x":-5,"y":3,"n":1},{"x":-1,"y":5,"n":5},{"x":1,"y":37,"n":1},{"x":-7,"y":1,"n":2},{"x":3,"y":-5,"n":4},{"x":3,"y":-7,"n":4},{"x":-1,"y":27,"n":1},{"x":1,"y":-37,"n":1},{"x":1,"y":-15,"n":2},{"x":-17,"y":1,"n":1},{"x":11,"y":-1,"n":1},{"x":9,"y":-1,"n":2},{"x":1,"y":-11,"n":1},{"x":-9,"y":-1,"n":5},{"x":15,"y":-1,"n":1},{"x":11,"y":1,"n":2},{"x":9,"y":1,"n":4},{"x":-1,"y":33,"n":1},{"x":3,"y":11,"n":5},{"x":5,"y":9,"n":1},{"x":-5,"y":7,"n":1},{"x":-1,"y":-13,"n":3},{"x":1,"y":11,"n":1},{"x":1,"y":35,"n":1},{"x":-3,"y":-15,"n":1},{"x":1,"y":7,"n":1},{"x":-9,"y":-3,"n":1},{"x":1,"y":27,"n":1},{"x":3,"y":13,"n":4},{"x":5,"y":-3,"n":1},{"x":-1,"y":17,"n":1},{"x":-5,"y":-3,"n":1},{"x":35,"y":1,"n":1},{"x":-33,"y":1,"n":1},{"x":-11,"y":1,"n":1},{"x":-1,"y":-15,"n":1},{"x":-1,"y":-17,"n":1},{"x":7,"y":-1,"n":1},{"x":9,"y":3,"n":1},{"x":1,"y":19,"n":2},{"x":19,"y":1,"n":1},{"x":1,"y":17,"n":1},{"x":1,"y":-17,"n":1},{"x":1,"y":41,"n":1},{"x":-1,"y":-5,"n":1},{"x":-7,"y":-3,"n":1},{"x":-9,"y":1,"n":1},{"x":3,"y":17,"n":2},{"x":5,"y":-7,"n":1},{"x":7,"y":-9,"n":1},{"x":13,"y":-1,"n":1}]},"/api/junctions/DEMO-B/daily?days=30&until=1769990399":{"days":[{"date":"2026-01-05","conflicts":36,"severe":19,"users":113},{"date":"2026-01-06","conflicts":46,"severe":28,"users":123},{"date":"2026-01-07","conflicts":51,"severe":27,"users":138},{"date":"2026-01-08","conflicts":35,"severe":24,"users":107},{"date":"2026-01-09","conflicts":46,"severe":25,"users":129},{"date":"2026-01-10","conflicts":45,"severe":23,"users":126},{"date":"2026-01-11","conflicts":28,"severe":13,"users":123},{"date":"2026-01-12","conflicts":45,"severe":23,"users":126},{"date":"2026-01-13","conflicts":40,"severe":22,"users":135},{"date":"2026-01-14","conflicts":39,"severe":24,"users":112},{"date":"2026-01-15","conflicts":36,"severe":20,"users":122},{"date":"2026-01-16","conflicts":68,"severe":36,"users":138},{"date":"2026-01-17","conflicts":38,"severe":29,"users":120},{"date":"2026-01-18","conflicts":59,"severe":28,"users":154},{"date":"2026-01-19","conflicts":54,"severe":30,"users":140},{"date":"2026-01-20","conflicts":20,"severe":11,"users":108},{"date":"2026-01-21","conflicts":67,"severe":31,"users":134},{"date":"2026-01-22","conflicts":57,"severe":29,"users":138},{"date":"2026-01-23","conflicts":33,"severe":16,"users":135},{"date":"2026-01-24","conflicts":35,"severe":19,"users":124},{"date":"2026-01-25","conflicts":41,"severe":23,"users":140},{"date":"2026-01-26","conflicts":43,"severe":24,"users":119},{"date":"2026-01-27","conflicts":42,"severe":19,"users":130},{"date":"2026-01-28","conflicts":60,"severe":35,"users":158},{"date":"2026-01-29","conflicts":23,"severe":9,"users":101},{"date":"2026-01-30","conflicts":44,"severe":27,"users":126},{"date":"2026-01-31","conflicts":58,"severe":27,"users":143},{"date":"2026-02-01","conflicts":42,"severe":25,"users":118}]},"/api/junctions/DEMO-B/heatmap?days=30&until=1769990399&severe_only=true":{"cell":2,"cells":[{"x":3,"y":-3,"n":22},{"x":-3,"y":-1,"n":19},{"x":1,"y":3,"n":44},{"x":3,"y":1,"n":23},{"x":1,"y":-1,"n":41},{"x":-1,"y":1,"n":37},{"x":-1,"y":-1,"n":41},{"x":-1,"y":9,"n":17},{"x":-1,"y":-9,"n":16},{"x":-3,"y":1,"n":26},{"x":-1,"y":-35,"n":1},{"x":-3,"y":3,"n":28},{"x":5,"y":1,"n":8},{"x":3,"y":-1,"n":36},{"x":-1,"y":-3,"n":21},{"x":-1,"y":7,"n":8},{"x":5,"y":-1,"n":7},{"x":1,"y":-3,"n":13},{"x":-3,"y":-3,"n":21},{"x":1,"y":-7,"n":7},{"x":1,"y":-9,"n":10},{"x":19,"y":-1,"n":1},{"x":3,"y":3,"n":15},{"x":-5,"y":1,"n":6},{"x":-1,"y":3,"n":26},{"x":3,"y":-9,"n":12},{"x":-3,"y":5,"n":4},{"x":1,"y":1,"n":52},{"x":7,"y":1,"n":1},{"x":-7,"y":-1,"n":2},{"x":1,"y":-5,"n":9},{"x":-3,"y":9,"n":13},{"x":-3,"y":7,"n":5},{"x":-1,"y":-7,"n":2},{"x":1,"y":5,"n":6},{"x":5,"y":3,"n":1},{"x":-15,"y":1,"n":1},{"x":-1,"y":-11,"n":2},{"x":1,"y":-35,"n":2},{"x":-3,"y":-11,"n":1},{"x":-5,"y":-1,"n":7},{"x":-5,"y":3,"n":1},{"x":-1,"y":5,"n":4},{"x":1,"y":37,"n":1},{"x":-7,"y":1,"n":1},{"x":3,"y":-5,"n":1},{"x":3,"y":-7,"n":4},{"x":9,"y":-1,"n":1},{"x":-9,"y":-1,"n":1},{"x":11,"y":1,"n":1},{"x":3,"y":11,"n":5},{"x":5,"y":9,"n":1},{"x":3,"y":9,"n":5},{"x":1,"y":11,"n":1},{"x":1,"y":9,"n":8},{"x":-3,"y":-9,"n":7},{"x":1,"y":35,"n":1},{"x":1,"y":7,"n":1},{"x":3,"y":13,"n":2},{"x":5,"y":-3,"n":1},{"x":7,"y":-1,"n":1},{"x":19,"y":1,"n":1},{"x":1,"y":-15,"n":1},{"x":1,"y":-17,"n":1},{"x":-1,"y":-5,"n":1}]},"/api/junctions/DEMO-B/compare?split=1768780800&days=14&severe_only=false&control=DEMO-A%2CDEMO-C":{"junction":"DEMO-B","split":1768780800,"days":14,"metric":"n","treated":{"before":{"count":612,"exposure":1766,"rate":346.5458663646659,"lo":319.62994454250696,"hi":375.1229233253155},"after":{"count":619,"exposure":1814,"rate":341.2348401323043,"lo":314.87868939503227,"hi":369.20804935992186},"rr":0.9846743916236103,"lo":0.8805833173437891,"hi":1.1010697550391944,"p":0.7975662706354797,"change_pct":-1.5325608376389743},"control":{"junctions":["DEMO-A","DEMO-C"],"before":{"count":1250,"exposure":3558,"rate":351.32096683530074,"lo":332.1125095221979,"hi":371.35063040736657},"after":{"count":1115,"exposure":3524,"rate":316.4018161180477,"lo":298.1002798668724,"hi":335.53293831217053},"rr":0.9006061293984109,"lo":0.830751963831901,"hi":0.9763340149913965,"p":0.011416575469185933,"change_pct":-9.93938706015891},"difference_in_differences":{"rr":1.09334631364474,"lo":0.9525602412464834,"hi":1.2549402229892361,"p":0.20447248830410328,"change_pct":9.33463136447401}},"/api/junctions/DEMO-B/compare?split=1768780800&days=14&severe_only=true&control=DEMO-A%2CDEMO-C":{"junction":"DEMO-B","split":1768780800,"days":14,"metric":"severe","treated":{"before":{"count":341,"exposure":1766,"rate":193.09173272933182,"lo":173.13831688967005,"hi":214.71373977423403},"after":{"count":325,"exposure":1814,"rate":179.16207276736495,"lo":160.21045392937668,"hi":199.73882413754671},"rr":0.9278598841852388,"lo":0.7970702029554657,"hi":1.0801105868567347,"p":0.35234712366384996,"change_pct":-7.214011581476121},"control":{"junctions":["DEMO-A","DEMO-C"],"before":{"count":651,"exposure":3558,"rate":182.96795952782463,"lo":169.18078547959053,"hi":197.57929920235406},"after":{"count":561,"exposure":3524,"rate":159.19409761634506,"lo":146.29142238548087,"hi":172.9297164780803},"rr":0.8700654367418674,"lo":0.7771704576659352,"hi":0.9740641280760276,"p":0.015821594511722242,"change_pct":-12.993456325813257},"difference_in_differences":{"rr":1.0664254031970217,"lo":0.882510011837789,"hi":1.2886688256551662,"p":0.5054863761888169,"change_pct":6.642540319702173}},"/api/junctions/DEMO-A?days=30&until=1769990399":{"id":"DEMO-A","name":"Demo junction A (fix installed day 15)","city":"Demo city","lat":null,"lon":null,"tz_offset_min":330,"users":3526,"conflicts":1203,"severe":630,"vru":751,"rate":{"count":1203,"exposure":3526,"rate":341.1798071469087,"lo":322.17005743714833,"hi":361.0183660863801},"severe_rate":{"count":630,"exposure":3526,"rate":178.67271695972772,"lo":164.99107246413251,"hi":193.18618361259928},"vru_rate":{"count":751,"exposure":3526,"rate":212.98922291548496,"lo":198.02641324431713,"hi":228.78293949331638},"by_pair":[{"a":"car","b":"motorcycle","n":192},{"a":"car","b":"pedestrian","n":183},{"a":"auto_rickshaw","b":"car","n":171},{"a":"car","b":"car","n":159},{"a":"motorcycle","b":"pedestrian","n":106},{"a":"auto_rickshaw","b":"motorcycle","n":99},{"a":"bus","b":"car","n":64},{"a":"auto_rickshaw","b":"pedestrian","n":59},{"a":"motorcycle","b":"motorcycle","n":57},{"a":"bus","b":"motorcycle","n":35},{"a":"auto_rickshaw","b":"auto_rickshaw","n":25},{"a":"auto_rickshaw","b":"bus","n":23},{"a":"bus","b":"pedestrian","n":20},{"a":"bus","b":"bus","n":10}],"by_kind":{"ttc":355,"pet":848},"users_by_class":{"auto_rickshaw":525,"bus":139,"car":1092,"motorcycle":939,"pedestrian":831},"devices":[{"device_id":101,"last_seen":1797013664}],"interventions":[{"id":1797013591478947,"junction_id":"DEMO-A","ts":1768789800,"description":"Raised crossing + 20 km/h zone (demo)"}],"start":1767398399,"end":1769990399},"/api/junctions/DEMO-A/heatmap?days=30&until=1769990399&severe_only=true":{"cell":2,"cells":[{"x":-5,"y":-3,"n":3},{"x":-3,"y":1,"n":21},{"x":1,"y":3,"n":25},{"x":3,"y":3,"n":22},{"x":1,"y":9,"n":18},{"x":1,"y":-9,"n":14},{"x":3,"y":11,"n":3},{"x":3,"y":9,"n":7},{"x":-1,"y":-3,"n":25},{"x":1,"y":-1,"n":47},{"x":-3,"y":-3,"n":20},{"x":-3,"y":3,"n":24},{"x":3,"y":-1,"n":25},{"x":1,"y":-3,"n":16},{"x":-3,"y":-1,"n":21},{"x":-1,"y":7,"n":5},{"x":-1,"y":9,"n":17},{"x":-1,"y":1,"n":51},{"x":1,"y":1,"n":38},{"x":-1,"y":-9,"n":9},{"x":7,"y":1,"n":1},{"x":3,"y":-3,"n":25},{"x":-1,"y":-1,"n":45},{"x":5,"y":-1,"n":8},{"x":1,"y":-7,"n":4},{"x":1,"y":-5,"n":3},{"x":-5,"y":1,"n":7},{"x":3,"y":1,"n":17},{"x":-1,"y":-5,"n":7},{"x":-1,"y":5,"n":5},{"x":-3,"y":9,"n":11},{"x":-1,"y":-11,"n":4},{"x":1,"y":11,"n":7},{"x":3,"y":-9,"n":6},{"x":-1,"y":-13,"n":3},{"x":-3,"y":-9,"n":14},{"x":5,"y":1,"n":3},{"x":3,"y":13,"n":2},{"x":-3,"y":-13,"n":1},{"x":3,"y":-7,"n":3},{"x":-1,"y":3,"n":16},{"x":-3,"y":7,"n":4},{"x":-5,"y":-1,"n":5},{"x":1,"y":-33,"n":1},{"x":33,"y":1,"n":2},{"x":5,"y":-3,"n":1},{"x":1,"y":-35,"n":1},{"x":-3,"y":-11,"n":1},{"x":1,"y":5,"n":4},{"x":1,"y":35,"n":1},{"x":-7,"y":1,"n":1},{"x":7,"y":-1,"n":1},{"x":-37,"y":-1,"n":1},{"x":-1,"y":39,"n":1},{"x":-31,"y":1,"n":1},{"x":-1,"y":-31,"n":1},{"x":3,"y":-5,"n":1}]},"/api/junctions/DEMO-A/daily?days=30&until=1769990399":{"days":[{"date":"2026-01-05","conflicts":54,"severe":31,"users":122},{"date":"2026-01-06","conflicts":60,"severe":29,"users":121},{"date":"2026-01-07","conflicts":58,"severe":33,"users":137},{"date":"2026-01-08","conflicts":33,"severe":14,"users":112},{"date":"2026-01-09","conflicts":41,"severe":24,"users":122},{"date":"2026-01-10","conflicts":46,"severe":21,"users":121},{"date":"2026-01-11","conflicts":48,"severe":23,"users":128},{"date":"2026-01-12","conflicts":52,"severe":28,"users":139},{"date":"2026-01-13","conflicts":50,"severe":24,"users":138},{"date":"2026-01-14","conflicts":38,"severe":25,"users":125},{"date":"2026-01-15","conflicts":39,"severe":23,"users":122},{"date":"2026-01-16","conflicts":40,"severe":15,"users":123},{"date":"2026-01-17","conflicts":35,"severe":18,"users":120},{"date":"2026-01-18","conflicts":55,"severe":38,"users":144},{"date":"2026-01-19","conflicts":48,"severe":20,"users":143},{"date":"2026-01-20","conflicts":42,"severe":18,"users":112},{"date":"2026-01-21","conflicts":26,"severe":15,"users":109},{"date":"2026-01-22","conflicts":63,"severe":28,"users":150},{"date":"2026-01-23","conflicts":34,"severe":17,"users":110},{"date":"2026-01-24","conflicts":63,"severe":36,"users":153},{"date":"2026-01-25","conflicts":45,"severe":22,"users":138},{"date":"2026-01-26","conflicts":36,"severe":21,"users":118},{"date":"2026-01-27","conflicts":45,"severe":28,"users":135},{"date":"2026-01-28","conflicts":35,"severe":24,"users":135},{"date":"2026-01-29","conflicts":20,"severe":6,"users":101},{"date":"2026-01-30","conflicts":23,"severe":14,"users":110},{"date":"2026-01-31","conflicts":48,"severe":23,"users":142},{"date":"2026-02-01","conflicts":26,"severe":12,"users":96}]},"/api/junctions/DEMO-A/heatmap?days=30&until=1769990399&severe_only=false":{"cell":2,"cells":[{"x":-5,"y":-3,"n":3},{"x":-3,"y":1,"n":32},{"x":1,"y":5,"n":5},{"x":5,"y":-5,"n":4},{"x":1,"y":19,"n":1},{"x":-3,"y":-3,"n":29},{"x":1,"y":3,"n":36},{"x":3,"y":3,"n":32},{"x":1,"y":1,"n":67},{"x":1,"y":9,"n":43},{"x":-1,"y":-1,"n":72},{"x":-3,"y":9,"n":47},{"x":-1,"y":-9,"n":33},{"x":1,"y":-9,"n":41},{"x":3,"y":11,"n":3},{"x":3,"y":9,"n":28},{"x":-1,"y":-3,"n":39},{"x":-1,"y":7,"n":9},{"x":1,"y":-1,"n":71},{"x":-3,"y":-9,"n":39},{"x":-3,"y":3,"n":39},{"x":3,"y":-1,"n":29},{"x":1,"y":-3,"n":24},{"x":-3,"y":-1,"n":28},{"x":-27,"y":-1,"n":1},{"x":-1,"y":9,"n":45},{"x":-1,"y":1,"n":80},{"x":-1,"y":3,"n":23},{"x":7,"y":1,"n":3},{"x":3,"y":-3,"n":42},{"x":3,"y":-9,"n":36},{"x":-7,"y":-5,"n":3},{"x":5,"y":1,"n":4},{"x":5,"y":-1,"n":8},{"x":1,"y":-7,"n":7},{"x":-1,"y":-23,"n":1},{"x":1,"y":-5,"n":5},{"x":-5,"y":1,"n":7},{"x":-5,"y":-5,"n":7},{"x":3,"y":1,"n":28},{"x":-3,"y":11,"n":1},{"x":1,"y":-13,"n":1},{"x":-3,"y":-17,"n":2},{"x":-1,"y":-5,"n":8},{"x":9,"y":1,"n":2},{"x":3,"y":17,"n":3},{"x":11,"y":1,"n":1},{"x":-1,"y":5,"n":6},{"x":-1,"y":-11,"n":5},{"x":5,"y":3,"n":4},{"x":-3,"y":7,"n":7},{"x":1,"y":11,"n":7},{"x":-1,"y":-13,"n":3},{"x":3,"y":-5,"n":5},{"x":-7,"y":1,"n":2},{"x":3,"y":13,"n":3},{"x":1,"y":13,"n":3},{"x":-7,"y":5,"n":1},{"x":-3,"y":-13,"n":1},{"x":-7,"y":-3,"n":1},{"x":3,"y":-7,"n":4},{"x":33,"y":-1,"n":1},{"x":-5,"y":9,"n":1},{"x":1,"y":17,"n":1},{"x":-7,"y":-1,"n":5},{"x":7,"y":3,"n":1},{"x":-5,"y":-1,"n":6},{"x":-3,"y":5,"n":4},{"x":-5,"y":5,"n":2},{"x":7,"y":5,"n":2},{"x":-1,"y":11,"n":1},{"x":1,"y":-33,"n":1},{"x":33,"y":1,"n":3},{"x":-9,"y":-1,"n":5},{"x":1,"y":7,"n":1},{"x":-5,"y":3,"n":1},{"x":-1,"y":-33,"n":2},{"x":-17,"y":-1,"n":1},{"x":1,"y":-31,"n":1},{"x":5,"y":-3,"n":1},{"x":1,"y":-35,"n":1},{"x":-3,"y":-11,"n":1},{"x":1,"y":33,"n":1},{"x":-1,"y":-19,"n":1},{"x":-1,"y":-17,"n":3},{"x":-1,"y":-27,"n":1},{"x":7,"y":7,"n":1},{"x":-9,"y":1,"n":1},{"x":-1,"y":27,"n":1},{"x":-1,"y":15,"n":1},{"x":-1,"y":17,"n":1},{"x":-9,"y":-5,"n":1},{"x":-5,"y":-7,"n":1},{"x":1,"y":35,"n":2},{"x":7,"y":-5,"n":1},{"x":-3,"y":-7,"n":1},{"x":7,"y":-1,"n":1},{"x":1,"y":-27,"n":1},{"x":37,"y":1,"n":1},{"x":9,"y":-1,"n":1},{"x":9,"y":3,"n":2},{"x":-15,"y":1,"n":1},{"x":-1,"y":-15,"n":1},{"x":-37,"y":-1,"n":1},{"x":-1,"y":39,"n":1},{"x":-31,"y":1,"n":1},{"x":-9,"y":-3,"n":1},{"x":-11,"y":-1,"n":1},{"x":-1,"y":-7,"n":1},{"x":-1,"y":-35,"n":1},{"x":-1,"y":-31,"n":1},{"x":1,"y":-23,"n":1},{"x":23,"y":1,"n":1},{"x":5,"y":-7,"n":1},{"x":-11,"y":-9,"n":1}]},"/api/junctions/DEMO-A/compare?split=1768780800&days=14&severe_only=false&control=DEMO-B%2CDEMO-C":{"junction":"DEMO-A","split":1768780800,"days":14,"metric":"n","treated":{"before":{"count":649,"exposure":1774,"rate":365.8399098083427,"lo":338.2311836650644,"hi":395.1016457558277},"after":{"count":554,"exposure":1752,"rate":316.21004566210047,"lo":290.42325627446286,"hi":343.67237669219566},"rr":0.8643399399145859,"lo":0.771699092527448,"hi":0.9681021255120597,"p":0.012105635363227731,"change_pct":-13.56600600854141},"control":{"junctions":["DEMO-B","DEMO-C"],"before":{"count":1213,"exposure":3550,"rate":341.69014084507046,"lo":322.7294777051595,"hi":361.47397754235783},"after":{"count":1180,"exposure":3586,"rate":329.0574456218628,"lo":310.54786691570285,"hi":348.38204157578036},"rr":0.9630287979864904,"lo":0.8888633894382063,"hi":1.0433824553596143,"p":0.3577066422333199,"change_pct":-3.6971202013509563},"difference_in_differences":{"rr":0.8975224227164919,"lo":0.7811771858558464,"hi":1.031195628679729,"p":0.12693478000447853,"change_pct":-10.247757728350814}},"/api/junctions/DEMO-A/compare?split=1768780800&days=14&severe_only=true&control=DEMO-B%2CDEMO-C":{"junction":"DEMO-A","split":1768780800,"days":14,"metric":"severe","treated":{"before":{"count":346,"exposure":1774,"rate":195.03945885005635,"lo":175.0269623687011,"hi":216.7128102875115},"after":{"count":284,"exposure":1752,"rate":162.10045662100458,"lo":143.79347891135058,"hi":182.09218459239872},"rr":0.8311162140048037,"lo":0.7104042336523678,"hi":0.9723395898562384,"p":0.020856357330918795,"change_pct":-16.888378599519626},"control":{"junctions":["DEMO-B","DEMO-C"],"before":{"count":646,"exposure":3550,"rate":181.9718309859155,"lo":168.20779435760556,"hi":196.5619315681106},"after":{"count":602,"exposure":3586,"rate":167.8750697155605,"lo":154.73070199384978,"hi":181.8375875587274},"rr":0.9225332778486685,"lo":0.8255858957536129,"hi":1.0308650536735917,"p":0.15701592285722096,"change_pct":-7.746672215133154},"difference_in_differences":{"rr":0.900906486477054,"lo":0.7433454623441436,"hi":1.091864467453589,"p":0.28736227530516273,"change_pct":-9.909351352294603}},"/api/junctions/DEMO-C?days=30&until=1769990399":{"id":"DEMO-C","name":"Demo junction C (control)","city":"Demo city","lat":null,"lon":null,"tz_offset_min":330,"users":3556,"conflicts":1162,"severe":582,"vru":750,"rate":{"count":1162,"exposure":3556,"rate":326.7716535433071,"lo":308.2508911023099,"hi":346.114370175693},"severe_rate":{"count":582,"exposure":3556,"rate":163.66704161979754,"lo":150.638348996089,"hi":177.5209744657875},"vru_rate":{"count":750,"exposure":3556,"rate":210.91113610798652,"lo":196.08461998978598,"hi":226.5615558244977},"by_pair":[{"a":"car","b":"motorcycle","n":183},{"a":"car","b":"car","n":157},{"a":"car","b":"pedestrian","n":151},{"a":"auto_rickshaw","b":"car","n":120},{"a":"motorcycle","b":"pedestrian","n":116},{"a":"auto_rickshaw","b":"motorcycle","n":98},{"a":"bus","b":"car","n":72},{"a":"motorcycle","b":"motorcycle","n":70},{"a":"auto_rickshaw","b":"pedestrian","n":68},{"a":"bus","b":"motorcycle","n":44},{"a":"auto_rickshaw","b":"auto_rickshaw","n":33},{"a":"auto_rickshaw","b":"bus","n":22},{"a":"bus","b":"pedestrian","n":20},{"a":"bus","b":"bus","n":8}],"by_kind":{"ttc":342,"pet":820},"users_by_class":{"auto_rickshaw":567,"bus":134,"car":1072,"motorcycle":927,"pedestrian":856},"devices":[{"device_id":103,"last_seen":1797013667}],"interventions":[],"start":1767398399,"end":1769990399},"/api/junctions/DEMO-C/heatmap?days=30&until=1769990399&severe_only=false":{"cell":2,"cells":[{"x":3,"y":-1,"n":27},{"x":1,"y":-9,"n":40},{"x":-1,"y":-9,"n":44},{"x":-3,"y":-9,"n":42},{"x":1,"y":9,"n":39},{"x":-1,"y":3,"n":18},{"x":-3,"y":-1,"n":36},{"x":-1,"y":1,"n":76},{"x":1,"y":1,"n":68},{"x":3,"y":1,"n":21},{"x":1,"y":-1,"n":51},{"x":9,"y":1,"n":4},{"x":1,"y":-3,"n":30},{"x":-3,"y":9,"n":37},{"x":-5,"y":-9,"n":1},{"x":-1,"y":-3,"n":35},{"x":-3,"y":-3,"n":35},{"x":3,"y":-7,"n":5},{"x":-1,"y":-13,"n":4},{"x":-1,"y":-23,"n":1},{"x":-1,"y":9,"n":35},{"x":3,"y":-3,"n":50},{"x":-1,"y":-1,"n":78},{"x":3,"y":9,"n":33},{"x":1,"y":5,"n":4},{"x":3,"y":3,"n":24},{"x":-1,"y":-11,"n":7},{"x":-5,"y":-3,"n":4},{"x":1,"y":13,"n":1},{"x":1,"y":-5,"n":10},{"x":-3,"y":3,"n":37},{"x":1,"y":-33,"n":2},{"x":-1,"y":29,"n":3},{"x":5,"y":1,"n":8},{"x":1,"y":15,"n":2},{"x":-1,"y":5,"n":7},{"x":11,"y":1,"n":2},{"x":1,"y":41,"n":1},{"x":1,"y":39,"n":3},{"x":-5,"y":3,"n":1},{"x":3,"y":5,"n":1},{"x":1,"y":3,"n":35},{"x":3,"y":-9,"n":29},{"x":-5,"y":1,"n":5},{"x":1,"y":-15,"n":1},{"x":1,"y":-13,"n":1},{"x":-9,"y":1,"n":1},{"x":3,"y":-5,"n":5},{"x":-13,"y":1,"n":1},{"x":-25,"y":1,"n":1},{"x":5,"y":17,"n":1},{"x":-1,"y":7,"n":10},{"x":1,"y":-7,"n":9},{"x":-3,"y":1,"n":38},{"x":-1,"y":-5,"n":6},{"x":-1,"y":31,"n":1},{"x":7,"y":1,"n":7},{"x":7,"y":-1,"n":2},{"x":1,"y":11,"n":4},{"x":-1,"y":-17,"n":2},{"x":-5,"y":-1,"n":3},{"x":-1,"y":23,"n":1},{"x":1,"y":35,"n":1},{"x":7,"y":-3,"n":2},{"x":-3,"y":5,"n":1},{"x":-5,"y":5,"n":2},{"x":7,"y":3,"n":2},{"x":-7,"y":5,"n":2},{"x":5,"y":-1,"n":6},{"x":27,"y":1,"n":1},{"x":-7,"y":-5,"n":1},{"x":-1,"y":-15,"n":1},{"x":7,"y":-5,"n":2},{"x":-7,"y":1,"n":2},{"x":3,"y":19,"n":1},{"x":-9,"y":-3,"n":1},{"x":5,"y":5,"n":2},{"x":3,"y":17,"n":1},{"x":5,"y":-5,"n":5},{"x":9,"y":3,"n":1},{"x":-1,"y":11,"n":1},{"x":3,"y":11,"n":4},{"x":-3,"y":7,"n":3},{"x":-7,"y":-1,"n":3},{"x":1,"y":23,"n":1},{"x":1,"y":7,"n":2},{"x":11,"y":-1,"n":1},{"x":-5,"y":-5,"n":1},{"x":-7,"y":-7,"n":1},{"x":-3,"y":-17,"n":1},{"x":1,"y":17,"n":1},{"x":-1,"y":-33,"n":1},{"x":25,"y":1,"n":1},{"x":-43,"y":-1,"n":1},{"x":-9,"y":-5,"n":3},{"x":-3,"y":-15,"n":1},{"x":-5,"y":-7,"n":2},{"x":37,"y":1,"n":2},{"x":-1,"y":-19,"n":1},{"x":-9,"y":-1,"n":1},{"x":-3,"y":11,"n":1},{"x":-1,"y":33,"n":1},{"x":5,"y":-7,"n":1},{"x":-3,"y":-13,"n":1},{"x":5,"y":3,"n":1},{"x":-11,"y":1,"n":1}]},"/api/junctions/DEMO-C/daily?days=30&until=1769990399":{"days":[{"date":"2026-01-05","conflicts":32,"severe":17,"users":116},{"date":"2026-01-06","conflicts":74,"severe":39,"users":142},{"date":"2026-01-07","conflicts":47,"severe":21,"users":138},{"date":"2026-01-08","conflicts":30,"severe":16,"users":115},{"date":"2026-01-09","conflicts":36,"severe":17,"users":119},{"date":"2026-01-10","conflicts":64,"severe":35,"users":136},{"date":"2026-01-11","conflicts":25,"severe":13,"users":124},{"date":"2026-01-12","conflicts":36,"severe":20,"users":117},{"date":"2026-01-13","conflicts":55,"severe":21,"users":148},{"date":"2026-01-14","conflicts":21,"severe":12,"users":107},{"date":"2026-01-15","conflicts":40,"severe":23,"users":132},{"date":"2026-01-16","conflicts":71,"severe":40,"users":150},{"date":"2026-01-17","conflicts":25,"severe":10,"users":110},{"date":"2026-01-18","conflicts":45,"severe":21,"users":130},{"date":"2026-01-19","conflicts":48,"severe":33,"users":139},{"date":"2026-01-20","conflicts":20,"severe":6,"users":109},{"date":"2026-01-21","conflicts":44,"severe":26,"users":140},{"date":"2026-01-22","conflicts":54,"severe":34,"users":134},{"date":"2026-01-23","conflicts":28,"severe":11,"users":118},{"date":"2026-01-24","conflicts":20,"severe":8,"users":106},{"date":"2026-01-25","conflicts":56,"severe":23,"users":139},{"date":"2026-01-26","conflicts":33,"severe":19,"users":121},{"date":"2026-01-27","conflicts":38,"severe":21,"users":126},{"date":"2026-01-28","conflicts":55,"severe":27,"users":147},{"date":"2026-01-29","conflicts":30,"severe":9,"users":116},{"date":"2026-01-30","conflicts":39,"severe":11,"users":115},{"date":"2026-01-31","conflicts":43,"severe":19,"users":141},{"date":"2026-02-01","conflicts":53,"severe":30,"users":121}]},"/api/junctions/DEMO-C/heatmap?days=30&until=1769990399&severe_only=true":{"cell":2,"cells":[{"x":1,"y":9,"n":15},{"x":-1,"y":3,"n":14},{"x":-3,"y":-1,"n":25},{"x":-1,"y":1,"n":47},{"x":1,"y":1,"n":39},{"x":3,"y":1,"n":14},{"x":1,"y":-1,"n":23},{"x":1,"y":-3,"n":25},{"x":-1,"y":-3,"n":28},{"x":-3,"y":-3,"n":16},{"x":-1,"y":-13,"n":2},{"x":-1,"y":9,"n":12},{"x":3,"y":-3,"n":29},{"x":3,"y":9,"n":8},{"x":1,"y":5,"n":4},{"x":3,"y":3,"n":18},{"x":-1,"y":-11,"n":6},{"x":1,"y":-9,"n":12},{"x":-1,"y":-9,"n":12},{"x":-1,"y":-1,"n":43},{"x":-1,"y":5,"n":6},{"x":-3,"y":3,"n":19},{"x":1,"y":39,"n":2},{"x":3,"y":5,"n":1},{"x":1,"y":3,"n":24},{"x":-5,"y":1,"n":5},{"x":3,"y":-9,"n":7},{"x":1,"y":-13,"n":1},{"x":-25,"y":1,"n":1},{"x":-3,"y":9,"n":9},{"x":-1,"y":7,"n":9},{"x":3,"y":-1,"n":11},{"x":-3,"y":1,"n":32},{"x":-1,"y":-5,"n":6},{"x":1,"y":11,"n":4},{"x":-5,"y":-1,"n":3},{"x":1,"y":-7,"n":7},{"x":1,"y":-5,"n":6},{"x":5,"y":1,"n":5},{"x":-3,"y":-9,"n":12},{"x":5,"y":-1,"n":6},{"x":7,"y":-1,"n":1},{"x":-7,"y":1,"n":1},{"x":7,"y":1,"n":2},{"x":3,"y":-7,"n":2},{"x":3,"y":11,"n":4},{"x":-7,"y":-1,"n":2},{"x":1,"y":7,"n":1},{"x":-3,"y":-13,"n":1}]},"/api/junctions/DEMO-C/compare?split=1768780800&days=14&severe_only=false&control=DEMO-B%2CDEMO-A":{"junction":"DEMO-C","split":1768780800,"days":14,"metric":"n","treated":{"before":{"count":601,"exposure":1784,"rate":336.8834080717489,"lo":310.4844507010175,"hi":364.92693884024766},"after":{"count":561,"exposure":1772,"rate":316.5914221218962,"lo":290.931700048778,"hi":343.9076302871078},"rr":0.9397655525215687,"lo":0.8376231360286592,"hi":1.0543635385877785,"p":0.29109902196652815,"change_pct":-6.023444747843132},"control":{"junctions":["DEMO-B","DEMO-A"],"before":{"count":1261,"exposure":3540,"rate":356.2146892655367,"lo":336.8226156072855,"hi":376.43211101018767},"after":{"count":1173,"exposure":3566,"rate":328.9399887829501,"lo":310.38268634565435,"hi":348.31690303922},"rr":0.9234318479711684,"lo":0.8528559401333571,"hi":0.999848084207645,"p":0.05164846644208856,"change_pct":-7.656815202883161},"difference_in_differences":{"rr":1.0176880455079456,"lo":0.8848601806004257,"hi":1.170454926864277,"p":0.805906038705861,"change_pct":1.768804550794556}},"/api/junctions/DEMO-C/compare?split=1768780800&days=14&severe_only=true&control=DEMO-B%2CDEMO-A":{"junction":"DEMO-C","split":1768780800,"days":14,"metric":"severe","treated":{"before":{"count":305,"exposure":1784,"rate":170.9641255605381,"lo":152.31304708917673,"hi":191.26862287811463},"after":{"count":277,"exposure":1772,"rate":156.32054176072236,"lo":138.45139986085616,"hi":175.85581946548984},"rr":0.9143470377086187,"lo":0.7770739959327635,"hi":1.0758698782128129,"p":0.2815240511392363,"change_pct":-8.56529622913813},"control":{"junctions":["DEMO-B","DEMO-A"],"before":{"count":687,"exposure":3540,"rate":194.0677966101695,"lo":179.8251350975109,"hi":209.1385313195695},"after":{"count":609,"exposure":3566,"rate":170.77958496915312,"lo":157.48330988579912,"hi":184.89853541196763},"rr":0.8799996081379942,"lo":0.7890556326174786,"hi":0.981425489295556,"p":0.022705886903690693,"change_pct":-12.000039186200585},"difference_in_differences":{"rr":1.039031187347118,"lo":0.8542129927045312,"hi":1.2638367918777211,"p":0.7016106225687805,"change_pct":3.903118734711808}}}};</script>
+<script>
+const $ = (id) => document.getElementById(id);
+let current = null, latestTs = null, junctions = [];
+
+// Static snapshot mode (GitHub Pages demo): window.SJ_STATIC maps API paths to
+// recorded responses. Views that were not recorded need the live server.
+const STATIC = window.SJ_STATIC || null;
+
+async function api(path) {
+  if (STATIC) {
+    if (path in STATIC.responses) return STATIC.responses[path];
+    throw new Error('This view is not in the static demo. Run the server (see the README) to explore freely.');
+  }
+  const tok = localStorage.getItem('sj_token');
+  const r = await fetch(path, { headers: tok ? { Authorization: 'Bearer ' + tok } : {} });
+  if (r.status === 401) { $('tokbox').hidden = false; throw new Error('Enter the API token, then press Update.'); }
+  if (!r.ok) throw new Error(path + ': ' + r.status + ' ' + (await r.text()));
+  return r.json();
+}
+const fmt = (v, d = 1) => v == null ? '–' : Number(v).toFixed(d);
+const untilTs = () => $('until').value ? Date.parse($('until').value + 'T23:59:59Z') / 1000 : (latestTs ?? Date.now() / 1000);
+const q = () => `days=${$('days').value}&until=${untilTs()}`;
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+async function load() {
+  $('err').textContent = '';
+  try {
+    if ($('token').value) localStorage.setItem('sj_token', $('token').value);
+    const meta = await api('/api/meta');
+    if (meta.last_event && latestTs == null) {
+      latestTs = Math.min(meta.last_event + 1, meta.now);
+      $('until').value = new Date(latestTs * 1000).toISOString().slice(0, 10);
+    }
+    const data = await api('/api/junctions?' + q());
+    junctions = data.junctions;
+    const tb = $('rank').querySelector('tbody');
+    tb.innerHTML = '';
+    for (const j of junctions) {
+      const tr = document.createElement('tr');
+      if (!j.rankable) tr.style.opacity = 0.45;
+      if (current === j.id) tr.className = 'sel';
+      const sr = j.severe_rate;
+      tr.innerHTML = `<td>${j.rank}</td><td>${esc(j.name)}<div class="muted" style="font-size:11px">${esc(j.id)}</div></td>` +
+        `<td class="num">${j.users}</td><td class="num">${j.conflicts}</td><td class="num">${fmt(sr.rate)}</td>` +
+        `<td class="num muted">${fmt(sr.lo)}–${fmt(sr.hi)}</td>`;
+      tr.onclick = () => { current = j.id; load(); };
+      tb.appendChild(tr);
+    }
+    $('ctrl').innerHTML = junctions.filter((j) => j.id !== current).map((j) => `<option value="${esc(j.id)}">${esc(j.name)}</option>`).join('');
+    await loadDevices();
+    if (!current && junctions.length) current = junctions[0].id;
+    if (current) await loadJunction();
+  } catch (e) { $('err').textContent = e.message; }
+}
+
+async function loadDevices() {
+  const d = await api('/api/devices');
+  $('devs').querySelector('tbody').innerHTML = d.devices.map((v) => {
+    const h = v.last_health || {};
+    const seen = v.last_seen ? new Date(v.last_seen * 1000).toLocaleString() : 'never';
+    return `<tr><td><span class="dot" style="background:${v.online ? 'var(--green)' : 'var(--red)'}"></span>${v.device_id}</td>` +
+      `<td>${esc(v.junction_id) || '<span class="warn">unassigned</span>'}</td><td>${seen}</td>` +
+      `<td class="num">${h.queue ?? '–'}</td><td class="num">${v.lost_records}</td><td class="num">${h.cpu_temp ?? '–'}</td></tr>`;
+  }).join('');
+}
+
+async function loadJunction() {
+  const j = await api(`/api/junctions/${encodeURIComponent(current)}?` + q());
+  $('jtitle').textContent = `${j.name} (${j.id})`;
+  $('k_users').textContent = j.users.toLocaleString();
+  $('k_conf').textContent = fmt(j.rate.rate);
+  $('k_sev').textContent = fmt(j.severe_rate.rate);
+  $('k_vru').textContent = j.conflicts ? Math.round(100 * j.vru / j.conflicts) + '%' : '–';
+  $('pairs').querySelector('tbody').innerHTML = j.by_pair.map((p) => `<tr><td>${esc(p.a)} × ${esc(p.b)}</td><td class="num">${p.n}</td></tr>`).join('');
+  $('kinds').textContent = `TTC (about to collide): ${j.by_kind.ttc} · PET (paths crossed too close): ${j.by_kind.pet}`;
+  const hm = await api(`/api/junctions/${encodeURIComponent(current)}/heatmap?${q()}&severe_only=${$('sevonly').checked}`);
+  drawHeat(hm);
+  const dd = await api(`/api/junctions/${encodeURIComponent(current)}/daily?${q()}`);
+  drawDaily(dd.days, j.interventions);
+}
+
+function drawHeat(hm) {
+  const c = $('heat'), g = c.getContext('2d'), W = c.width, H = c.height;
+  const R = 40, s = W / (2 * R);              // show +-40 m
+  const X = (x) => W / 2 + x * s, Y = (y) => H / 2 - y * s;
+  g.clearRect(0, 0, W, H);
+  g.fillStyle = '#26323f';                    // roads, a plain cross for orientation
+  g.fillRect(0, Y(4), W, 8 * s); g.fillRect(X(-4), 0, 8 * s, H);
+  const max = Math.max(1, ...hm.cells.map((c) => c.n));
+  for (const cell of hm.cells) {
+    const a = Math.sqrt(cell.n / max);
+    g.fillStyle = `rgba(239,68,68,${0.15 + 0.85 * a})`;
+    g.fillRect(X(cell.x - hm.cell / 2), Y(cell.y + hm.cell / 2), hm.cell * s, hm.cell * s);
+  }
+  g.fillStyle = '#8fa1b3'; g.font = '14px system-ui';
+  for (let m = -40; m <= 40; m += 10) { g.fillText(m, X(m) + 2, H - 4); g.fillText(m, 2, Y(m) - 2); }
+  g.fillText('N ↑', W - 40, 20);
+}
+
+function drawDaily(days, interventions) {
+  const c = $('daily'), g = c.getContext('2d'), W = c.width, H = c.height, pad = 36;
+  g.clearRect(0, 0, W, H);
+  if (!days.length) { g.fillStyle = '#8fa1b3'; g.fillText('no data in this window', 20, 30); return; }
+  const rates = days.map((d) => d.users ? 1000 * d.conflicts / d.users : 0);
+  const max = Math.max(1, ...rates), bw = (W - 2 * pad) / days.length;
+  g.font = '12px system-ui';
+  days.forEach((d, i) => {
+    const h = (H - 2 * pad) * rates[i] / max;
+    g.fillStyle = '#f5b301';
+    g.fillRect(pad + i * bw + 1, H - pad - h, Math.max(1, bw - 2), h);
+  });
+  g.fillStyle = '#8fa1b3';
+  g.fillText('conflicts per 1000 users, max ' + max.toFixed(0), pad, 18);
+  g.fillText(days[0].date, pad, H - 10);
+  g.fillText(days[days.length - 1].date, W - pad - 70, H - 10);
+  const t0 = Date.parse(days[0].date) / 1000, t1 = Date.parse(days[days.length - 1].date) / 1000 + 86400;
+  for (const iv of interventions || []) {
+    if (iv.ts < t0 || iv.ts > t1) continue;
+    const x = pad + (iv.ts - t0) / (t1 - t0) * (W - 2 * pad);
+    g.strokeStyle = '#22c55e'; g.beginPath(); g.moveTo(x, pad); g.lineTo(x, H - pad); g.stroke();
+    g.fillStyle = '#22c55e'; g.fillText(iv.description.slice(0, 40), x + 4, pad + 12);
+  }
+}
+
+async function runCompare() {
+  if (!current || !$('split').value) { $('cmp').textContent = 'Pick the date the change was made.'; return; }
+  const split = Date.parse($('split').value + 'T00:00:00Z') / 1000;
+  const ctrl = [...$('ctrl').selectedOptions].map((o) => o.value).join(',');
+  try {
+    const r = await api(`/api/junctions/${encodeURIComponent(current)}/compare?split=${split}&days=${$('cdays').value}&severe_only=${$('csev').checked}` + (ctrl ? `&control=${encodeURIComponent(ctrl)}` : ''));
+    const t = r.treated;
+    const line = (name, x) => x.rr == null ? `<p>${name}: not enough data.</p>` :
+      `<p><b>${name}:</b> ${x.change_pct > 0 ? '+' : ''}${x.change_pct.toFixed(1)}% conflicts per road user ` +
+      `(rate ratio ${x.rr.toFixed(2)}, 95% CI ${x.lo.toFixed(2)}–${x.hi.toFixed(2)}${x.p != null ? ', p = ' + x.p.toPrecision(2) : ''})</p>`;
+    let html = `<p class="muted">Before: ${t.before.count} conflicts / ${t.before.exposure} users · After: ${t.after.count} / ${t.after.exposure}</p>` + line('This junction', t);
+    if (r.control) html += line('Control junctions', r.control) + line('Effect after removing the city-wide trend', r.difference_in_differences);
+    else html += '<p class="warn">Without control junctions, a change can be seasonal or regression to the mean. Pick 2–3 similar unchanged junctions.</p>';
+    $('cmp').innerHTML = html;
+  } catch (e) { $('cmp').textContent = e.message; }
+}
+
+$('reload').onclick = load;
+$('sevonly').onchange = loadJunction;
+$('runcmp').onclick = runCompare;
+if (STATIC) {
+  $('split').value = STATIC.split;
+  $('cdays').value = STATIC.cdays;
+  document.querySelector('header h1').insertAdjacentHTML('afterend',
+    '<span class="warn" style="font-size:12px">Static demo with synthetic data · pick a junction, then Compare</span>');
+}
+const _origLoad = load;
+load = async function () {
+  await _origLoad();
+  if (STATIC) [...$('ctrl').options].forEach((o) => (o.selected = true));
+};
+load();
+</script>
+</body>
+</html>
