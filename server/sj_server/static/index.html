@@ -98,7 +98,15 @@
 const $ = (id) => document.getElementById(id);
 let current = null, latestTs = null, junctions = [];
 
+// Static snapshot mode (GitHub Pages demo): window.SJ_STATIC maps API paths to
+// recorded responses. Views that were not recorded need the live server.
+const STATIC = window.SJ_STATIC || null;
+
 async function api(path) {
+  if (STATIC) {
+    if (path in STATIC.responses) return STATIC.responses[path];
+    throw new Error('This view is not in the static demo. Run the server (see the README) to explore freely.');
+  }
   const tok = localStorage.getItem('sj_token');
   const r = await fetch(path, { headers: tok ? { Authorization: 'Bearer ' + tok } : {} });
   if (r.status === 401) { $('tokbox').hidden = false; throw new Error('Enter the API token, then press Update.'); }
@@ -230,6 +238,17 @@ async function runCompare() {
 $('reload').onclick = load;
 $('sevonly').onchange = loadJunction;
 $('runcmp').onclick = runCompare;
+if (STATIC) {
+  $('split').value = STATIC.split;
+  $('cdays').value = STATIC.cdays;
+  document.querySelector('header h1').insertAdjacentHTML('afterend',
+    '<span class="warn" style="font-size:12px">Static demo with synthetic data · pick a junction, then Compare</span>');
+}
+const _origLoad = load;
+load = async function () {
+  await _origLoad();
+  if (STATIC) [...$('ctrl').options].forEach((o) => (o.selected = true));
+};
 load();
 </script>
 </body>

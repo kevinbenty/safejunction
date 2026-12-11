@@ -6,6 +6,8 @@ on the device and sends each one as a 24-byte anonymous record. A city server
 collects the records, ranks junctions by risk and tests whether a fix worked.
 No video leaves the box.
 
+**[▶ Live demo](https://kevinbenty.github.io/safejunction/)**: the prototype and a city dashboard demo in your browser (synthetic data).
+
 **Hackathon entry:** [written submission (PDF)](hackathon/SafeJunction_written_submission.pdf) ·
 [browser prototype](hackathon/prototype/) (open `index.html` in a browser; `node ab_test.js` reruns the A/B test).
 Team SafeJunction, Chalmers University of Technology: Kevin Benty (lead), Harrison Seby, Gokul Sureshkumar.
@@ -43,6 +45,9 @@ cd server
 python tools/demo.py --db demo.db
 SJ_DATABASE_URL=sqlite:///demo.db PYTHONPATH=../edge:. uvicorn sj_server.api:app --port 8000
 # open http://localhost:8000
+
+# rebuild the static GitHub Pages copy (needs Node + Playwright, server running on port 8010)
+node tools/build_pages.js http://localhost:8010 ../site
 ```
 
 The demo data is synthetic. It shows the software working, not the safety of
