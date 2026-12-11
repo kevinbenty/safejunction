@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.bin
+server/.env
+server/certs/
+server/mosquitto/passwd
+*.hef
+*.pt

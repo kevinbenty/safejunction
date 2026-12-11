@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "safejunction-edge"
+version = "0.1.0"
+description = "On-device traffic conflict detection: camera in, 24-byte anonymous events out"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24", "scipy>=1.10", "pyyaml>=6", "paho-mqtt>=2.0"]
+
+[project.optional-dependencies]
+video = ["opencv-python-headless>=4.8"]
+cpu-detector = ["ultralytics>=8.1"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+safejunction-edge = "safejunction_edge.main:main"
+
+[tool.setuptools]
+packages = ["safejunction_edge"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

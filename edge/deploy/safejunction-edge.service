@@ -1,0 +1,26 @@
+[Unit]
+Description=SafeJunction edge analytics
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=safejunction
+Group=video
+EnvironmentFile=/etc/safejunction/env
+WorkingDirectory=/var/lib/safejunction
+ExecStart=/opt/safejunction/venv/bin/python -m safejunction_edge.main --config /etc/safejunction/config.yaml
+Restart=always
+RestartSec=5
+# main.py sends WATCHDOG=1 with every heartbeat (heartbeat_s, default 60 s)
+WatchdogSec=180
+# hardening: the app needs the camera, the Hailo device and its own state dir only
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/safejunction
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

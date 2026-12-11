@@ -1,0 +1,61 @@
+# SafeJunction edge box config. Copy to /etc/safejunction/config.yaml.
+# homography and conflicts.zone are written by tools/calibrate.py on site.
+
+device_id: 101                 # 1-65535, unique per box; register it with POST /api/devices
+
+source:
+  type: camera                 # camera | rtsp | file | synthetic
+  uri: 0                       # camera index, rtsp://user:pass@ip/stream, or a video file path
+  fps: 10                      # analysis rate; 10 Hz is enough for TTC/PET at urban speeds
+  width: 1280
+  height: 720
+
+detector:
+  type: hailo                  # hailo (Pi 5 + Hailo-8L) | ultralytics (laptop / CPU fallback)
+  model: /opt/safejunction/models/yolov8s_idd.hef   # fine-tuned on Indian traffic, see docs/VALIDATION.md
+  conf: 0.15                   # keep low: the tracker uses low-score boxes to bridge occlusion
+  # Map the model's class ids to SafeJunction classes (classes.py).
+  # Leave out for a stock COCO model (it has no auto-rickshaw class).
+  class_map:
+    0: 0    # person -> pedestrian
+    1: 1    # bicycle
+    2: 3    # car
+    3: 2    # motorcycle
+    5: 5    # bus
+    7: 6    # truck
+    80: 4   # auto-rickshaw (custom class in the fine-tuned model)
+
+homography:                    # pixels -> metres; written by tools/calibrate.py
+  - [0.0, 0.0, 0.0]
+  - [0.0, 0.0, 0.0]
+  - [0.0, 0.0, 1.0]
+
+tracker:
+  meas_sigma: 0.35             # m; raise for far, low-angle cameras
+  gate_m: 3.0
+  confirm_hits: 3
+  max_misses: 10
+
+conflicts:
+  ttc_max: 1.5                 # s, conflict threshold
+  ttc_severe: 0.75
+  pet_max: 1.0
+  pet_severe: 0.5
+  min_speed: 3.0               # m/s; slow shuffling in a queue is not a near-miss
+  cell: 1.0
+  zone: []                     # analysis polygon in metres; written by calibrate.py
+
+uplink:
+  type: mqtt                   # mqtt | file | stdout
+  host: mqtt.safejunction.example.org
+  port: 8883
+  tls: true
+  ca_certs: /etc/safejunction/ca.crt
+  username: "101"              # must equal device_id: the broker ACL limits a box to sj/<username>/
+  password_env: SJ_MQTT_PASSWORD   # set in /etc/safejunction/env, never in this file
+  topic_prefix: sj
+  outbox_db: /var/lib/safejunction/outbox.sqlite
+  batch: 40
+
+heartbeat_s: 60
+counts_period_s: 3600

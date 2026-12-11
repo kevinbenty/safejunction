@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SafeJunction prototype: edge near-miss analytics</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#0f1419; --panel:#182028; --line:#2a3540; --ink:#e9eef2; --mute:#8b9aa7; --amber:#ffb703; --red:#ff2d2d; --cyan:#4cc9f0; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.45 "Segoe UI", Inter, system-ui, sans-serif; }
+  header { padding:14px 22px; border-bottom:1px solid var(--line); display:flex; align-items:baseline; gap:16px; flex-wrap:wrap; }
+  header h1 { margin:0; font-size:20px; }
+  header p { margin:0; color:var(--mute); }
+  main { display:grid; grid-template-columns:minmax(380px, 720px) 1fr; gap:18px; padding:18px 22px; }
+  @media (max-width: 980px) { main { grid-template-columns:1fr; } }
+  .cam { position:relative; }
+  canvas { width:100%; aspect-ratio:1; display:block; border-radius:10px; background:#000; }
+  .tag { position:absolute; top:10px; left:12px; font:600 12px ui-monospace, Consolas, monospace; color:var(--cyan); background:rgba(0,0,0,.55); padding:3px 7px; border-radius:4px; }
+  .controls { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+  button { background:var(--panel); color:var(--ink); border:1px solid var(--line); padding:8px 12px; border-radius:7px; cursor:pointer; font:inherit; }
+  button.on { border-color:var(--amber); color:var(--amber); }
+  button:hover { border-color:var(--mute); }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:14px; }
+  .panel h2 { margin:0 0 10px; font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--mute); }
+  .kpis { display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; }
+  .kpi b { display:block; font-size:26px; font-variant-numeric:tabular-nums; }
+  .kpi span { color:var(--mute); font-size:12px; }
+  .kpi.red b { color:var(--red); } .kpi.amber b { color:var(--amber); }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  td, th { padding:3px 6px; text-align:right; border-bottom:1px solid var(--line); }
+  td:first-child, th:first-child { text-align:left; }
+  #log { font:12px/1.5 ui-monospace, Consolas, monospace; height:170px; overflow:auto; color:#cfd8df; white-space:pre; }
+  .sev { color:var(--red); } .ser { color:var(--amber); }
+  #ab { font-variant-numeric:tabular-nums; }
+  .note { color:var(--mute); font-size:12px; margin-top:8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>SafeJunction</h1>
+  <p>Prototype of the on-device analytics: detect near-misses, map the risk, test the fix. No video leaves the box.</p>
+</header>
+<main>
+  <section>
+    <div class="cam">
+      <canvas id="cv" width="1200" height="1200"></canvas>
+      <div class="tag" id="tag">EDGE CAM 01 · tracking · 10 Hz</div>
+    </div>
+    <div class="controls">
+      <button id="play">Pause</button>
+      <button id="speed">Speed ×4</button>
+      <button id="fix">Apply fix: 20 km/h zone + raised priority crossings</button>
+      <button id="heat" class="on">Heatmap</button>
+      <button id="reset">Reset</button>
+    </div>
+    <p class="note">Road users here come from a traffic simulator that stands in for the camera, YOLO detector and tracker, so the demo runs in any browser. The conflict analytics (time to collision, post-encroachment time, events, heatmap, uplink record) are the code the edge box runs. Traffic drives on the left, with an Indian urban mix of road users.</p>
+  </section>
+  <section>
+    <div class="panel">
+      <h2>Live: <span id="scen">current layout</span> · <span id="clock">0:00</span> simulated</h2>
+      <div class="kpis">
+        <div class="kpi"><b id="k-users">0</b><span>road users counted</span></div>
+        <div class="kpi amber"><b id="k-conf">0</b><span>conflicts (TTC ≤ 1.5 s or PET ≤ 1 s)</span></div>
+        <div class="kpi red"><b id="k-sev">0</b><span>severe (TTC &lt; 0.75 s)</span></div>
+        <div class="kpi"><b id="k-rate">0</b><span>conflicts per 1000 road users</span></div>
+        <div class="kpi"><b id="k-vru">0%</b><span>involve a pedestrian, cyclist or two-wheeler</span></div>
+        <div class="kpi"><b id="k-up">0 B</b><span>sent uplink (vs <i id="k-vid">0</i> of video)</span></div>
+      </div>
+    </div>
+    <div class="panel">
+      <h2>Conflicts by road-user pair</h2>
+      <table id="pairs"><thead><tr><th>Pair</th><th>Serious</th><th>Severe</th></tr></thead><tbody></tbody></table>
+    </div>
+    <div class="panel">
+      <h2>Event records sent to the city (24 bytes each)</h2>
+      <div id="log"></div>
+    </div>
+    <div class="panel">
+      <h2>Before / after test (same traffic, same seeds)</h2>
+      <button id="runab">Run 4 × 20 simulated minutes each</button>
+      <div id="ab" class="note"></div>
+    </div>
+  </section>
+</main>
+<script src="sim.js"></script>
+<script src="draw.js"></script>
+<script>
+const { Sim, CLASSES } = SJ;
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+let sim, playing = true, speed = 4, fix = false, heat = true, logged = 0;
+const $ = (id) => document.getElementById(id);
+function reset() { sim = new Sim({ seed: 11, fix }); logged = 0; $('log').textContent = ''; }
+reset();
+const fmtB = (b) => b < 1024 ? b + ' B' : b < 1048576 ? (b / 1024).toFixed(1) + ' kB' : b < 1073741824 ? (b / 1048576).toFixed(0) + ' MB' : (b / 1073741824).toFixed(2) + ' GB';
+const name = (k) => CLASSES[k].label;
+function ui() {
+  const r = sim.summary();
+  const m = Math.floor(sim.t / 60), s = Math.floor(sim.t % 60);
+  $('clock').textContent = m + ':' + String(s).padStart(2, '0');
+  $('scen').textContent = fix ? 'after the fix' : 'current layout';
+  $('k-users').textContent = r.users;
+  $('k-conf').textContent = r.conflicts;
+  $('k-sev').textContent = r.severe;
+  $('k-rate').textContent = r.per1000.toFixed(0);
+  $('k-vru').textContent = r.conflicts ? Math.round(100 * r.vru / r.conflicts) + '%' : '0%';
+  $('k-up').textContent = fmtB(r.uplinkBytes);
+  $('k-vid').textContent = fmtB(r.videoBytes);
+  const pairs = {};
+  for (const e of sim.events) {
+    const k = [name(e.a), name(e.b)].sort().join(' – ');
+    pairs[k] = pairs[k] || [0, 0]; pairs[k][e.sev === 'severe' ? 1 : 0]++;
+  }
+  const rows = Object.entries(pairs).sort((a, b) => (b[1][0] + b[1][1]) - (a[1][0] + a[1][1])).slice(0, 7);
+  $('pairs').tBodies[0].innerHTML = rows.map(([k, v]) => `<tr><td>${k}</td><td>${v[0]}</td><td>${v[1]}</td></tr>`).join('');
+  const log = $('log');
+  for (; logged < sim.events.length; logged++) {
+    const e = sim.events[logged];
+    const t = Math.floor(e.t0 / 60) + ':' + String(Math.floor(e.t0 % 60)).padStart(2, '0');
+    const line = document.createElement('div');
+    line.className = e.sev === 'severe' ? 'sev' : 'ser';
+    line.textContent = `${t}  ${e.kind} ${e.min.toFixed(2)}s  ${e.a}/${e.b}  @(${e.x.toFixed(1)},${e.y.toFixed(1)})m  ${(e.speed * 3.6).toFixed(0)} km/h${e.evasive ? '  evasive' : ''}`;
+    log.prepend(line);
+  }
+}
+let last = performance.now(), acc = 0;
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  if (playing) { acc += dt * speed; while (acc >= sim.dt) { sim.step(); acc -= sim.dt; } }
+  drawScene(ctx, sim, { heat, w: cv.width, h: cv.height });
+  ui();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+$('play').onclick = () => { playing = !playing; $('play').textContent = playing ? 'Pause' : 'Play'; };
+$('speed').onclick = () => { speed = speed === 1 ? 4 : speed === 4 ? 12 : 1; $('speed').textContent = 'Speed ×' + speed; };
+$('fix').onclick = () => { fix = !fix; $('fix').classList.toggle('on', fix); reset(); };
+$('heat').onclick = () => { heat = !heat; $('heat').classList.toggle('on', heat); };
+$('reset').onclick = reset;
+$('runab').onclick = () => {
+  $('ab').textContent = 'Running…';
+  setTimeout(() => {
+    const res = {};
+    for (const f of [false, true]) {
+      const t = { users: 0, conflicts: 0, severe: 0, vru: 0 };
+      for (let seed = 1; seed <= 4; seed++) {
+        const s = new Sim({ seed, fix: f });
+        for (let i = 0; i < 12000; i++) s.step();
+        const r = s.summary(); for (const k in t) t[k] += r[k];
+      }
+      res[f ? 'after' : 'before'] = t;
+    }
+    const rate = (x) => 1000 * x.conflicts / x.users, srate = (x) => 1000 * x.severe / x.users;
+    const ch = (a, b) => ((100 * (b - a)) / a).toFixed(0) + '%';
+    const b = res.before, a = res.after;
+    $('ab').innerHTML = `<table><tr><th></th><th>Before</th><th>After</th><th>Change</th></tr>
+      <tr><td>Conflicts / 1000 users</td><td>${rate(b).toFixed(0)}</td><td>${rate(a).toFixed(0)}</td><td>${ch(rate(b), rate(a))}</td></tr>
+      <tr><td>Severe / 1000 users</td><td>${srate(b).toFixed(0)}</td><td>${srate(a).toFixed(0)}</td><td>${ch(srate(b), srate(a))}</td></tr>
+      <tr><td>Road users served</td><td>${b.users}</td><td>${a.users}</td><td>${ch(b.users, a.users)}</td></tr></table>
+      <p>Simulated evidence only: it shows how a city would test a fix with the box's data. Real effects must be measured on site.</p>`;
+  }, 30);
+};
+</script>
+</body>
+</html>

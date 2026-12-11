@@ -1,0 +1,63 @@
+# SafeJunction server: MQTT broker, ingest, PostgreSQL, API + dashboard.
+#   cp .env.example .env   (then edit)
+#   docker compose up -d --build
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sj
+      POSTGRES_DB: safejunction
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+    volumes: [dbdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sj -d safejunction"]
+      interval: 10s
+
+  mqtt:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    # Secrets are copied into a private folder owned by the broker user, so the
+    # mounted files never need to be readable by it (and Windows mounts can't chown).
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        install -d -m 700 -o mosquitto -g mosquitto /run/sj &&
+        install -m 600 -o mosquitto -g mosquitto /mosquitto/config/passwd /mosquitto/config/acl
+        /mosquitto/certs/ca.crt /mosquitto/certs/server.crt /mosquitto/certs/server.key /run/sj/ &&
+        chown -R mosquitto:mosquitto /mosquitto/data &&
+        exec /usr/sbin/mosquitto -c /mosquitto/config/mosquitto.conf
+    ports: ["8883:8883"]            # boxes connect here over TLS
+    volumes:
+      - ./mosquitto:/mosquitto/config
+      - ./certs:/mosquitto/certs:ro
+      - mqttdata:/mosquitto/data
+
+  ingest:
+    build: {context: .., dockerfile: server/Dockerfile}
+    restart: unless-stopped
+    command: ["python", "-m", "sj_server.ingest"]
+    environment:
+      SJ_DATABASE_URL: postgresql://sj:${POSTGRES_PASSWORD}@db/safejunction
+      SJ_MQTT_HOST: mqtt
+      SJ_MQTT_PORT: "1883"
+      SJ_MQTT_USER: ingest
+      SJ_MQTT_PASSWORD: ${SJ_MQTT_PASSWORD:?set in .env}
+    depends_on:
+      db: {condition: service_healthy}
+      mqtt: {condition: service_started}
+
+  api:
+    build: {context: .., dockerfile: server/Dockerfile}
+    restart: unless-stopped
+    ports: ["8000:8000"]            # put a TLS reverse proxy (Caddy, nginx) in front
+    environment:
+      SJ_DATABASE_URL: postgresql://sj:${POSTGRES_PASSWORD}@db/safejunction
+      SJ_API_TOKEN: ${SJ_API_TOKEN:?set in .env}
+    depends_on:
+      db: {condition: service_healthy}
+
+volumes:
+  dbdata:
+  mqttdata:

@@ -1,0 +1,7 @@
+# Ground control points for tools/calibrate.py. Metres from the junction centre, x east, y north.
+name,x,y
+NW crosswalk corner,-6.0,8.5
+NE crosswalk corner,6.0,8.5
+SE stop line end,5.2,-9.0
+SW stop line end,-5.2,-9.0
+centre paint dot,0.0,0.0

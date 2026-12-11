@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SafeJunction dashboard</title>
+<style>
+  :root { --bg:#0f1720; --card:#17212c; --ink:#e8eef4; --mute:#8fa1b3; --line:#263445; --amber:#f5b301; --red:#ef4444; --green:#22c55e; }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; font:14px/1.45 system-ui, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; gap:16px; align-items:center; padding:14px 22px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0 12px 0 0; }
+  label { color:var(--mute); font-size:12px; display:flex; flex-direction:column; gap:2px; }
+  input, select, button { background:#0b1218; color:var(--ink); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font:inherit; }
+  button { cursor:pointer; background:#1f2d3b; }
+  button:hover { border-color:var(--amber); }
+  main { display:grid; grid-template-columns: minmax(380px, 1fr) 2fr; gap:16px; padding:16px 22px; }
+  .card { overflow-x:auto; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  .card h2 { font-size:14px; margin:0 0 10px; color:var(--mute); text-transform:uppercase; letter-spacing:.05em; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:6px 6px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--mute); font-weight:500; font-size:12px; }
+  tr.sel td { background:#22303f; }
+  tbody tr { cursor:pointer; }
+  .num { text-align:right; font-variant-numeric:tabular-nums; }
+  .kpis { display:grid; grid-template-columns:repeat(4, 1fr); gap:10px; margin-bottom:12px; }
+  .kpi { background:#0f1820; border:1px solid var(--line); border-radius:8px; padding:10px; }
+  .kpi b { display:block; font-size:22px; }
+  .kpi span { color:var(--mute); font-size:12px; }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-top:16px; }
+  canvas { width:100%; background:#0b1218; border-radius:8px; }
+  .muted { color:var(--mute); }
+  .warn { color:var(--amber); }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; }
+  .flex { display:flex; gap:10px; align-items:end; flex-wrap:wrap; }
+  #err { color:var(--red); }
+  @media (max-width: 1000px) { main, .row { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>SafeJunction</h1>
+  <label>Window (days)<input id="days" type="number" value="30" min="1" style="width:80px"></label>
+  <label>Ending<input id="until" type="date"></label>
+  <button id="reload">Update</button>
+  <label id="tokbox" hidden>API token<input id="token" type="password" style="width:200px"></label>
+  <span id="err"></span>
+</header>
+<main>
+  <section class="card">
+    <h2>Junctions ranked by severe conflicts per 1000 road users</h2>
+    <table id="rank"><thead><tr><th>#</th><th>Junction</th><th class="num">Users</th><th class="num">Conflicts</th><th class="num">Severe /1000</th><th class="num">95% CI</th></tr></thead><tbody></tbody></table>
+    <p class="muted" style="font-size:12px">Junctions with too few road users in the window are greyed out and ranked last.</p>
+    <h2 style="margin-top:20px">Boxes</h2>
+    <table id="devs"><thead><tr><th>Device</th><th>Junction</th><th>Last seen</th><th class="num">Queue</th><th class="num">Lost</th><th class="num">°C</th></tr></thead><tbody></tbody></table>
+  </section>
+  <section>
+    <div class="card">
+      <h2 id="jtitle">Select a junction</h2>
+      <div class="kpis">
+        <div class="kpi"><b id="k_users">–</b><span>road users</span></div>
+        <div class="kpi"><b id="k_conf">–</b><span>conflicts / 1000 users</span></div>
+        <div class="kpi"><b id="k_sev">–</b><span>severe / 1000 users</span></div>
+        <div class="kpi"><b id="k_vru">–</b><span>involving a pedestrian or two-wheeler</span></div>
+      </div>
+      <div class="row" style="margin-top:0">
+        <div>
+          <div class="flex" style="margin-bottom:6px"><span class="muted">Where conflicts happen (metres from junction centre)</span>
+            <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="sevonly"> severe only</label></div>
+          <canvas id="heat" width="600" height="600"></canvas>
+        </div>
+        <div>
+          <span class="muted">Conflicts by pair of road users</span>
+          <table id="pairs"><thead><tr><th>Pair</th><th class="num">Conflicts</th></tr></thead><tbody></tbody></table>
+          <p class="muted" id="kinds"></p>
+        </div>
+      </div>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <h2>Per day</h2>
+      <canvas id="daily" width="1200" height="260"></canvas>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <h2>Did the fix work? Before / after</h2>
+      <div class="flex">
+        <label>Change made on<input id="split" type="date"></label>
+        <label>Days each side<input id="cdays" type="number" value="28" min="7" style="width:80px"></label>
+        <label>Control junctions (unchanged)<select id="ctrl" multiple size="3" style="min-width:200px"></select></label>
+        <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="csev"> severe only</label>
+        <button id="runcmp">Compare</button>
+      </div>
+      <div id="cmp" style="margin-top:12px"></div>
+    </div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let current = null, latestTs = null, junctions = [];
+
+async function api(path) {
+  const tok = localStorage.getItem('sj_token');
+  const r = await fetch(path, { headers: tok ? { Authorization: 'Bearer ' + tok } : {} });
+  if (r.status === 401) { $('tokbox').hidden = false; throw new Error('Enter the API token, then press Update.'); }
+  if (!r.ok) throw new Error(path + ': ' + r.status + ' ' + (await r.text()));
+  return r.json();
+}
+const fmt = (v, d = 1) => v == null ? '–' : Number(v).toFixed(d);
+const untilTs = () => $('until').value ? Date.parse($('until').value + 'T23:59:59Z') / 1000 : (latestTs ?? Date.now() / 1000);
+const q = () => `days=${$('days').value}&until=${untilTs()}`;
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+async function load() {
+  $('err').textContent = '';
+  try {
+    if ($('token').value) localStorage.setItem('sj_token', $('token').value);
+    const meta = await api('/api/meta');
+    if (meta.last_event && latestTs == null) {
+      latestTs = Math.min(meta.last_event + 1, meta.now);
+      $('until').value = new Date(latestTs * 1000).toISOString().slice(0, 10);
+    }
+    const data = await api('/api/junctions?' + q());
+    junctions = data.junctions;
+    const tb = $('rank').querySelector('tbody');
+    tb.innerHTML = '';
+    for (const j of junctions) {
+      const tr = document.createElement('tr');
+      if (!j.rankable) tr.style.opacity = 0.45;
+      if (current === j.id) tr.className = 'sel';
+      const sr = j.severe_rate;
+      tr.innerHTML = `<td>${j.rank}</td><td>${esc(j.name)}<div class="muted" style="font-size:11px">${esc(j.id)}</div></td>` +
+        `<td class="num">${j.users}</td><td class="num">${j.conflicts}</td><td class="num">${fmt(sr.rate)}</td>` +
+        `<td class="num muted">${fmt(sr.lo)}–${fmt(sr.hi)}</td>`;
+      tr.onclick = () => { current = j.id; load(); };
+      tb.appendChild(tr);
+    }
+    $('ctrl').innerHTML = junctions.filter((j) => j.id !== current).map((j) => `<option value="${esc(j.id)}">${esc(j.name)}</option>`).join('');
+    await loadDevices();
+    if (!current && junctions.length) current = junctions[0].id;
+    if (current) await loadJunction();
+  } catch (e) { $('err').textContent = e.message; }
+}
+
+async function loadDevices() {
+  const d = await api('/api/devices');
+  $('devs').querySelector('tbody').innerHTML = d.devices.map((v) => {
+    const h = v.last_health || {};
+    const seen = v.last_seen ? new Date(v.last_seen * 1000).toLocaleString() : 'never';
+    return `<tr><td><span class="dot" style="background:${v.online ? 'var(--green)' : 'var(--red)'}"></span>${v.device_id}</td>` +
+      `<td>${esc(v.junction_id) || '<span class="warn">unassigned</span>'}</td><td>${seen}</td>` +
+      `<td class="num">${h.queue ?? '–'}</td><td class="num">${v.lost_records}</td><td class="num">${h.cpu_temp ?? '–'}</td></tr>`;
+  }).join('');
+}
+
+async function loadJunction() {
+  const j = await api(`/api/junctions/${encodeURIComponent(current)}?` + q());
+  $('jtitle').textContent = `${j.name} (${j.id})`;
+  $('k_users').textContent = j.users.toLocaleString();
+  $('k_conf').textContent = fmt(j.rate.rate);
+  $('k_sev').textContent = fmt(j.severe_rate.rate);
+  $('k_vru').textContent = j.conflicts ? Math.round(100 * j.vru / j.conflicts) + '%' : '–';
+  $('pairs').querySelector('tbody').innerHTML = j.by_pair.map((p) => `<tr><td>${esc(p.a)} × ${esc(p.b)}</td><td class="num">${p.n}</td></tr>`).join('');
+  $('kinds').textContent = `TTC (about to collide): ${j.by_kind.ttc} · PET (paths crossed too close): ${j.by_kind.pet}`;
+  const hm = await api(`/api/junctions/${encodeURIComponent(current)}/heatmap?${q()}&severe_only=${$('sevonly').checked}`);
+  drawHeat(hm);
+  const dd = await api(`/api/junctions/${encodeURIComponent(current)}/daily?${q()}`);
+  drawDaily(dd.days, j.interventions);
+}
+
+function drawHeat(hm) {
+  const c = $('heat'), g = c.getContext('2d'), W = c.width, H = c.height;
+  const R = 40, s = W / (2 * R);              // show +-40 m
+  const X = (x) => W / 2 + x * s, Y = (y) => H / 2 - y * s;
+  g.clearRect(0, 0, W, H);
+  g.fillStyle = '#26323f';                    // roads, a plain cross for orientation
+  g.fillRect(0, Y(4), W, 8 * s); g.fillRect(X(-4), 0, 8 * s, H);
+  const max = Math.max(1, ...hm.cells.map((c) => c.n));
+  for (const cell of hm.cells) {
+    const a = Math.sqrt(cell.n / max);
+    g.fillStyle = `rgba(239,68,68,${0.15 + 0.85 * a})`;
+    g.fillRect(X(cell.x - hm.cell / 2), Y(cell.y + hm.cell / 2), hm.cell * s, hm.cell * s);
+  }
+  g.fillStyle = '#8fa1b3'; g.font = '14px system-ui';
+  for (let m = -40; m <= 40; m += 10) { g.fillText(m, X(m) + 2, H - 4); g.fillText(m, 2, Y(m) - 2); }
+  g.fillText('N ↑', W - 40, 20);
+}
+
+function drawDaily(days, interventions) {
+  const c = $('daily'), g = c.getContext('2d'), W = c.width, H = c.height, pad = 36;
+  g.clearRect(0, 0, W, H);
+  if (!days.length) { g.fillStyle = '#8fa1b3'; g.fillText('no data in this window', 20, 30); return; }
+  const rates = days.map((d) => d.users ? 1000 * d.conflicts / d.users : 0);
+  const max = Math.max(1, ...rates), bw = (W - 2 * pad) / days.length;
+  g.font = '12px system-ui';
+  days.forEach((d, i) => {
+    const h = (H - 2 * pad) * rates[i] / max;
+    g.fillStyle = '#f5b301';
+    g.fillRect(pad + i * bw + 1, H - pad - h, Math.max(1, bw - 2), h);
+  });
+  g.fillStyle = '#8fa1b3';
+  g.fillText('conflicts per 1000 users, max ' + max.toFixed(0), pad, 18);
+  g.fillText(days[0].date, pad, H - 10);
+  g.fillText(days[days.length - 1].date, W - pad - 70, H - 10);
+  const t0 = Date.parse(days[0].date) / 1000, t1 = Date.parse(days[days.length - 1].date) / 1000 + 86400;
+  for (const iv of interventions || []) {
+    if (iv.ts < t0 || iv.ts > t1) continue;
+    const x = pad + (iv.ts - t0) / (t1 - t0) * (W - 2 * pad);
+    g.strokeStyle = '#22c55e'; g.beginPath(); g.moveTo(x, pad); g.lineTo(x, H - pad); g.stroke();
+    g.fillStyle = '#22c55e'; g.fillText(iv.description.slice(0, 40), x + 4, pad + 12);
+  }
+}
+
+async function runCompare() {
+  if (!current || !$('split').value) { $('cmp').textContent = 'Pick the date the change was made.'; return; }
+  const split = Date.parse($('split').value + 'T00:00:00Z') / 1000;
+  const ctrl = [...$('ctrl').selectedOptions].map((o) => o.value).join(',');
+  try {
+    const r = await api(`/api/junctions/${encodeURIComponent(current)}/compare?split=${split}&days=${$('cdays').value}&severe_only=${$('csev').checked}` + (ctrl ? `&control=${encodeURIComponent(ctrl)}` : ''));
+    const t = r.treated;
+    const line = (name, x) => x.rr == null ? `<p>${name}: not enough data.</p>` :
+      `<p><b>${name}:</b> ${x.change_pct > 0 ? '+' : ''}${x.change_pct.toFixed(1)}% conflicts per road user ` +
+      `(rate ratio ${x.rr.toFixed(2)}, 95% CI ${x.lo.toFixed(2)}–${x.hi.toFixed(2)}${x.p != null ? ', p = ' + x.p.toPrecision(2) : ''})</p>`;
+    let html = `<p class="muted">Before: ${t.before.count} conflicts / ${t.before.exposure} users · After: ${t.after.count} / ${t.after.exposure}</p>` + line('This junction', t);
+    if (r.control) html += line('Control junctions', r.control) + line('Effect after removing the city-wide trend', r.difference_in_differences);
+    else html += '<p class="warn">Without control junctions, a change can be seasonal or regression to the mean. Pick 2–3 similar unchanged junctions.</p>';
+    $('cmp').innerHTML = html;
+  } catch (e) { $('cmp').textContent = e.message; }
+}
+
+$('reload').onclick = load;
+$('sevonly').onchange = loadJunction;
+$('runcmp').onclick = runCompare;
+load();
+</script>
+</body>
+</html>

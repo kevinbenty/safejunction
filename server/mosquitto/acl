@@ -1,0 +1,6 @@
+# Each box logs in with its device_id as username and may only publish under sj/<device_id>/.
+pattern write sj/%u/#
+
+# The ingest service reads everything.
+user ingest
+topic read sj/#
